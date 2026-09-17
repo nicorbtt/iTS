@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 import pandas as pd
 from scipy.stats import ecdf
@@ -201,3 +203,177 @@ def mase(actual, pred, in_sample_data):
 # Proportion in stock
 def pis(actual, pred):
     return -np.sum(np.cumsum(actual - pred, axis=1), axis=1)
+
+### M5 competition measures: wRMSSE and wSPL
+#
+# The M5 competition ranked submissions with the *weighted* RMSSE (accuracy track) and
+# the *weighted* scaled pinball loss scaled by the in-sample MAE of the naive forecast
+# (uncertainty track). Only the bottom level of the M5 hierarchy is scored here -- the
+# 30,490 item-store series this project forecasts -- so the level-12 weights are used and
+# nothing is aggregated. For series i, with n_i the length of its training window and s_i
+# the index of its first non-zero observation:
+#
+#     MSE scale_i = 1/(n_i - s_i - 1) * sum_{t=s_i+1}^{n} (Y_t - Y_{t-1})^2
+#     MAE scale_i = 1/(n_i - s_i - 1) * sum_{t=s_i+1}^{n} |Y_t - Y_{t-1}|
+#
+#     RMSSE_i  = sqrt( mean_h (Y - Yhat)^2 / MSE scale_i )
+#     SPL_i(u) = mean_h [ (Y-Q_u)u 1{Y>=Q_u} + (Q_u-Y)(1-u) 1{Y<Q_u} ] / MAE scale_i
+#
+#     wRMSSE = sum_i w_i RMSSE_i          wSPL(u) = sum_i w_i SPL_i(u)
+#
+# Dropping the leading zeros (a product is not on sale before its first sale) is part of
+# the *M5* definition, so it applies to wRMSSE and wSPL only: `rmsse` and
+# `quantile_loss_scaled_*` above scale over the whole training window and are deliberately
+# left as they are. `rmsse` and `wrmsse` are therefore not the same measure re-weighted.
+#
+# The weights w_i are each series' share of cumulative dollar sales over the last 28 days
+# of the training window, read from `data/M5/WeightsM5.csv`
+# (https://github.com/giacsbrana/M5_dataset). That file stores all 42,840 weights of the
+# M5 hierarchy bottom-up, so the level-12 weights are simply its first 30,490 rows; the
+# rest are ignored.
+#
+# Quantile forecasts are truncated at zero (sales are non-negative) and are not rounded,
+# and the pinball loss carries no factor 2 -- unlike `quantile_loss_` above, which is twice
+# the M5 pinball loss.
+#
+# Validated against published reference values at the bottom level. Sbrana (2025),
+# "Markov Walk and Walmart sales prediction", JORS,
+# doi:10.1080/01605682.2025.2569661, Tables 1-2, L12 column: naive 1.253 and seasonal
+# naive 1.176 (we get 1.2534 and 1.1764), Markov Walk 0.8957 with SPL 0.277 (we get 0.8954
+# and 0.2770 over the nine M5 uncertainty levels).
+
+M5_H = 28
+M5_N_BOTTOM = 30490
+# The quantile levels this project forecasts, and the nine of the M5 uncertainty
+# track. `local.py` / `global.py` forecast the union of the two on M5, so that the
+# sQL tables and the M5 wSPL can both be computed from the same run.
+QLEVELS = [0.5, 0.8, 0.9, 0.95, 0.99]
+M5_UNCERTAINTY_QLEVELS = [0.005, 0.025, 0.165, 0.25, 0.5, 0.75, 0.835, 0.975, 0.995]
+
+
+def dataset_qlevels(dataset_name, qlevels=QLEVELS):
+    """Quantile levels to forecast: the M5 extras appended to `qlevels` on M5.
+
+    The first `len(qlevels)` entries are always `qlevels` itself, so an array
+    built in this order can be sliced with `[:, :, :len(qlevels)]` and handed
+    unchanged to `quantile_loss` and friends, which index positionally.
+    """
+    if dataset_name != "M5":
+        return list(qlevels)
+    return list(qlevels) + [q for q in M5_UNCERTAINTY_QLEVELS if q not in qlevels]
+
+
+def m5_scales(insample):
+    """M5 scaling denominators, dropping the leading zeros of each series.
+
+    Returns (mse_scale, mae_scale), both of shape (n_series,).
+    """
+    insample = np.asarray(insample, dtype=np.float64)
+    n = insample.shape[0]
+    mse_scale, mae_scale = np.empty(n), np.empty(n)
+    nonzero = insample != 0
+    first_nz = np.where(nonzero.any(axis=1), nonzero.argmax(axis=1), 0)
+    for i in range(n):
+        d = np.diff(insample[i, first_nz[i]:])
+        if d.size == 0:
+            mse_scale[i], mae_scale[i] = np.nan, np.nan
+        else:
+            mse_scale[i], mae_scale[i] = np.mean(d ** 2), np.mean(np.abs(d))
+    return mse_scale, mae_scale
+
+
+class M5Weighting:
+    """Bottom-level M5 weights and scaling denominators.
+
+    `data` may be passed to avoid re-reading the 120 MB `data.csv`; it must be the
+    *unfiltered* (30490, 1969) matrix, in the row order of that file. Series that
+    `dataloader.create_datasets` drops (any NaN, or all-zero over the training window) are
+    dropped here too, so the arrays line up with the forecasts written by `local.py` /
+    `global.py`, and the weights are renormalised over what is left.
+    """
+
+    def __init__(self, data_folder=os.path.join("data", "M5"), h=M5_H, data=None):
+        self.h = h
+        if data is None:
+            data = pd.read_csv(os.path.join(data_folder, "data.csv")).values
+        data = np.asarray(data, dtype=np.float64)
+        assert data.shape[0] == M5_N_BOTTOM, f"expected {M5_N_BOTTOM} series, got {data.shape[0]}"
+        # WeightsM5.csv holds the whole hierarchy bottom-up; level 12 is its first block
+        weights = pd.read_csv(os.path.join(data_folder, "WeightsM5.csv"))["weight"].values
+        w_bottom = weights[:M5_N_BOTTOM]
+
+        # sanity check: the weights file must line up with the rows of data.csv, i.e.
+        # zero weight <=> zero units over the 28 days the weights are built from
+        zero_sales = data[:, -2 * h:-h].sum(axis=1) == 0
+        assert np.array_equal(zero_sales, w_bottom == 0), \
+            "WeightsM5.csv is not aligned with data/M5/data.csv"
+
+        # same row filter as dataloader.create_datasets
+        self.keep = ~np.any(np.isnan(data), axis=1) & ~np.all(data[:, :-2 * h] == 0, axis=1)
+        self.insample = data[self.keep, :-h]
+        self.actuals = data[self.keep, -h:]
+        self.w_bottom = w_bottom[self.keep]
+        self.mse_scale, self.mae_scale = m5_scales(self.insample)
+
+    def rmsse(self, forecast):
+        """Per-series RMSSE (M5 scaling)."""
+        forecast = np.asarray(forecast, dtype=np.float64)
+        return np.sqrt(np.mean((self.actuals - forecast) ** 2, axis=1) / self.mse_scale)
+
+    def spl(self, quantile_forecast, q):
+        """Per-series scaled pinball loss at level u = `q` (M5 scaling by MAE)."""
+        f = np.maximum(np.asarray(quantile_forecast, dtype=np.float64), 0.0)
+        y = self.actuals
+        loss = np.where(y >= f, (y - f) * q, (f - y) * (1 - q))
+        return np.mean(loss, axis=1) / self.mae_scale
+
+    def weighted(self, per_series, mask=None):
+        """Weighted mean of a per-series score (weights renormalised on `mask`)."""
+        w = self.w_bottom if mask is None else self.w_bottom[mask]
+        v = per_series if mask is None else per_series[mask]
+        return float(np.sum(w * v) / np.sum(w))
+
+
+def m5_competition_metrics(mean_forecast, quantile_forecasts, subsets,
+                           qlevels=QLEVELS, data_folder=os.path.join("data", "M5"),
+                           h=M5_H, data=None, m5=None):
+    """wRMSSE and wSPL at the bottom level, in the shape used by `metrics.json`.
+
+    `mean_forecast` is (n, h), `quantile_forecasts` is (n, h, len(qlevels)) with its last
+    axis ordered as `qlevels`, and `subsets` maps a subset name to a boolean mask over the
+    n forecast rows -- the same masks used for the other measures in `local.py` /
+    `global.py`.
+
+    Pass the union of `QLEVELS` and `M5_UNCERTAINTY_QLEVELS` (what `dataset_qlevels`
+    returns on M5) to get both `wspl` and `wspl_m5`; whichever level set the forecasts do
+    not cover is simply omitted.
+    """
+    if m5 is None:
+        m5 = M5Weighting(data_folder, h=h, data=data)
+    mean_forecast = np.asarray(mean_forecast, dtype=np.float64)
+    quantile_forecasts = np.asarray(quantile_forecasts, dtype=np.float64)
+    assert mean_forecast.shape == m5.actuals.shape, \
+        f"forecasts are {mean_forecast.shape}, M5 actuals are {m5.actuals.shape}"
+    assert quantile_forecasts.shape == (*m5.actuals.shape, len(qlevels))
+
+    rmsse_ = m5.rmsse(mean_forecast)
+    spl = {q: m5.spl(quantile_forecasts[:, :, k], q) for k, q in enumerate(qlevels)}
+
+    metrics = {'wrmsse': {name: m5.weighted(rmsse_, mask) for name, mask in subsets.items()}}
+
+    # wSPL is reported over each level set the forecasts cover: `wspl` over this
+    # project's levels, comparable with the `quantile_loss_scaled_*` tables, and
+    # `wspl_m5` over the nine levels the M5 uncertainty track actually scored.
+    metrics['wspl_qlevels'] = {}
+    for key, levels in (('wspl', QLEVELS), ('wspl_m5', M5_UNCERTAINTY_QLEVELS)):
+        if not set(levels).issubset(qlevels):
+            continue
+        metrics[key] = {
+            name: {f"q{q}": m5.weighted(spl[q], mask) for q in levels}
+            for name, mask in subsets.items()
+        }
+        metrics[f"{key}_mean"] = {
+            name: float(np.mean(list(metrics[key][name].values()))) for name in subsets
+        }
+        metrics['wspl_qlevels'][key] = list(levels)
+    return metrics

@@ -9,7 +9,7 @@ import json
 from dataloader import load_raw, create_datasets
 from visual import Logger
 from models import LocalModel
-from measures import compute_intermittent_indicators, quantile_loss_scaled_mae, quantile_loss, quantile_loss_scaled_in_sample, rmsse  
+from measures import compute_intermittent_indicators, quantile_loss_scaled_mae, quantile_loss, quantile_loss_scaled_in_sample, rmsse, m5_competition_metrics, dataset_qlevels, QLEVELS
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="iLocGlob: global vs local models for intermittent time series forecasting")
@@ -44,10 +44,10 @@ if __name__ == "__main__":
 
     # create datasets and buil the model
     datasets = create_datasets(data_raw, data_info)
-    model = LocalModel(parser_args.model, data_info)
+    qlevels = dataset_qlevels(parser_args.dataset_name)
+    model = LocalModel(parser_args.model, data_info, qlevels=qlevels)
 
     logger.log("Generate forecasts")
-    qlevels = [0.5, 0.8, 0.9, 0.95, 0.99]
     mean_forecasts_list, quantile_forecasts_list = [], []
     for i, y in enumerate(datasets['valid'][:]['target']):
         logger.log("Series " + str(i+1) + " out of " + str(len(datasets['valid'])))
@@ -65,6 +65,10 @@ if __name__ == "__main__":
     for k, q in enumerate(qlevels):
         np.save(os.path.join(model_folder_path, os.path.join("forecasts", "q"+str(q)+".npy")), quantile_forecasts[:,:,k])
     np.save(os.path.join(model_folder_path, os.path.join("forecasts", "actuals.npy")), actuals)
+
+    # The measures below are defined on QLEVELS and index the last axis positionally,
+    # so set the full array aside: on M5 it also carries the M5 uncertainty levels.
+    quantile_forecasts_all, quantile_forecasts = quantile_forecasts, quantile_forecasts[:, :, :len(QLEVELS)]
     json.dump({'datetime': dt, 
                 'dataset': parser_args.dataset_name, 
                 'model': parser_args.model}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
@@ -100,6 +104,21 @@ if __name__ == "__main__":
             'non-smooth' : rmsse(actuals[non_smooth,:], mean_forecasts[non_smooth,:], insample[non_smooth,:])         
             }
     }
+    if parser_args.dataset_name == "M5":
+        logger.log("Computing the M5 competition measures (wRMSSE, wSPL)")
+        metrics.update(m5_competition_metrics(
+            mean_forecasts, quantile_forecasts_all,
+            subsets={
+                'all': np.ones(len(actuals), dtype=bool),
+                'intermittent': idx_intermittent,
+                'intermittent_and_lumpy': idx_intermittent_and_lumpy,
+                'non-smooth': non_smooth,
+            },
+            qlevels=qlevels,
+            data_folder=os.path.join("data", parser_args.dataset_name),
+            h=data_info['h'],
+            data=data_raw.values))
+
     json.dump(metrics, open(os.path.join(model_folder_path,"metrics.json"), "w"), indent=4)
     logger.log(f"End. Find results in {model_folder_path}")
     logger.off()

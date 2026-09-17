@@ -19,7 +19,7 @@ os.environ['PYTORCH_MPS_HIGH_WATERMARK_RATIO'] = "0.0"
 from dataloader import load_raw, create_datasets, create_dataloaders, create_tabular
 from visual import learning_curves, Logger
 from models import ModelConfigBuilder, forward, predict, EarlyStop, ParamSampler
-from measures import compute_intermittent_indicators, quantile_loss, quantile_loss_scaled_in_sample, rmsse, quantile_loss_scaled_mae
+from measures import compute_intermittent_indicators, quantile_loss, quantile_loss_scaled_in_sample, rmsse, quantile_loss_scaled_mae, m5_competition_metrics, dataset_qlevels, QLEVELS
 
 from torch.optim import AdamW
 from accelerate import Accelerator
@@ -141,6 +141,12 @@ if __name__ == "__main__":
         # Save the best LightGBMLSS model's booster
         if param_sampler.best_model is not None and hasattr(param_sampler.best_model, 'booster'):# and param_sampler.best_model.booster is not None:
             param_sampler.best_model.booster.save_model(os.path.join(model_folder_path, "model_state.txt"))
+            # The booster file does not carry LightGBMLSS's start_values (the init scores
+            # of the distributional parameters), and predict_dist adds them back to the raw
+            # margins, so a booster reloaded without them cannot forecast. Save them next
+            # to it -- see reforecast_m5._lightgbm_start_values.
+            json.dump(np.asarray(param_sampler.best_model.start_values).tolist(),
+                      open(os.path.join(model_folder_path, "start_values.json"), "w"))
         best_val_loss, stop = param_sampler.best_val_loss, False
     
     else:
@@ -220,7 +226,8 @@ if __name__ == "__main__":
         model.load_state_dict(model_state)
 
     logger.log("Generating forecasts, device="+(str(device) if experiment_info['model'] != 'lightgbm' else "cpu"))
-    qlevels = [0.5, 0.8, 0.9, 0.95, 0.99]
+    # on M5 the nine M5-uncertainty levels are appended to QLEVELS
+    qlevels = dataset_qlevels(parser_args.dataset_name)
     mean_forecasts, quantile_forecasts = [], [] 
 
     if model_builder.model == "lightgbm":
@@ -258,6 +265,10 @@ if __name__ == "__main__":
         np.save(os.path.join(model_folder_path, os.path.join("forecasts", "q"+str(q)+".npy")), quantile_forecasts[:,:,k])
     np.save(os.path.join(model_folder_path, os.path.join("forecasts", "actuals.npy")), actuals)
 
+    # The measures below are defined on QLEVELS and index the last axis positionally,
+    # so set the full array aside: on M5 it also carries the M5 uncertainty levels.
+    quantile_forecasts_all, quantile_forecasts = quantile_forecasts, quantile_forecasts[:, :, :len(QLEVELS)]
+
     # Quantile Loss
     logger.log("Computing performance measures")
     idx_intermittent = np.logical_and(adi >= 1.32, cv2 < .49)
@@ -289,6 +300,21 @@ if __name__ == "__main__":
             'non-smooth': rmsse(actuals[idx_non_smooth,:], mean_forecasts[idx_non_smooth,:], insample[idx_non_smooth,:])
             }
         }
+    if parser_args.dataset_name == "M5":
+        logger.log("Computing the M5 competition measures (wRMSSE, wSPL)")
+        metrics.update(m5_competition_metrics(
+            mean_forecasts, quantile_forecasts_all,
+            subsets={
+                'all': np.ones(len(actuals), dtype=bool),
+                'intermittent': idx_intermittent,
+                'intermittent_and_lumpy': idx_intermittent_and_lumpy,
+                'non-smooth': idx_non_smooth,
+            },
+            qlevels=qlevels,
+            data_folder=os.path.join("data", parser_args.dataset_name),
+            h=data_info['h'],
+            data=data_raw.values))
+
     json.dump(metrics, open(os.path.join(model_folder_path,"metrics.json"), "w"), indent=4)
     logger.log(f"End. Find results in {model_folder_path}")
     logger.off()
