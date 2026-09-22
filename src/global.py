@@ -45,6 +45,10 @@ if __name__ == "__main__":
     parser.add_argument('--silent', '-s', action='store_true', help='Silent, i.e. no verbose')
     parser.add_argument('--log', '-log', action='store_true', help='Whether to save the log')
     parser.add_argument('--seed', type=int, default=42, help='Seed for reproducibility, default is 42')
+    parser.add_argument('--lr', type=float, default=6e-4, help='AdamW learning rate, default is 6e-4 (the value used in the paper)')
+    parser.add_argument('--patience', type=int, default=20, help='Early-stopping patience in epochs, default is 20 (the value used in the paper)')
+    parser.add_argument('--out_root', type=str, default=None, help='Root folder for the run, default is trained_models/. Set it to keep a study out of the main tree')
+    parser.add_argument('--tag', type=str, default=None, help='Free-form label inserted in the run folder name and recorded in experiment.json, default is None')
     parser.add_argument('--cpu', type=bool, default=False, help='Select the device')
     parser.add_argument('--zero_shot_training_dataset', type=str, default=None, help='Specify a different dataset for training')
     parser.add_argument('--max_idle_transforms', type=str, default="10000", help='(mini-batch sampling) Maximum number of times a transformation can receive an input without returning an output. This parameter is intended to catch infinite loops or inefficiencies, when transformations never or rarely return something, default is 10000')
@@ -68,10 +72,17 @@ if __name__ == "__main__":
         parser_args.dataset_name + "__" +
         parser_args.distribution_head + "__" +
         (parser_args.scaling if parser_args.scaling else "none") + "__" +
+        (parser_args.tag + "__" if parser_args.tag else "") +
         dt
     )
 
-    trained_models_dir = "/opt/trained_models" if os.environ.get("IS_DOCKER") == "1" else os.path.join(os.getcwd(), "trained_models")
+    # --out_root wins, then the Docker bind mount, then the repository default. A study
+    # that writes outside trained_models/ leaves the paper's runs untouched and is
+    # invisible to results.ipynb, which aggregates every folder under its own root.
+    trained_models_dir = (
+        parser_args.out_root if parser_args.out_root
+        else ("/opt/trained_models" if os.environ.get("IS_DOCKER") == "1"
+              else os.path.join(os.getcwd(), "trained_models")))
     model_folder_path = os.path.join(trained_models_dir, model_folder_name)
     if not os.path.exists(model_folder_path):
         os.makedirs(model_folder_path)
@@ -139,12 +150,8 @@ if __name__ == "__main__":
                 logger.log(f"Error occurred at iteration {epoch}: {e}")
 
         # Save the best LightGBMLSS model's booster
-        if param_sampler.best_model is not None and hasattr(param_sampler.best_model, 'booster'):# and param_sampler.best_model.booster is not None:
+        if param_sampler.best_model is not None and hasattr(param_sampler.best_model, 'booster'):
             param_sampler.best_model.booster.save_model(os.path.join(model_folder_path, "model_state.txt"))
-            # The booster file does not carry LightGBMLSS's start_values (the init scores
-            # of the distributional parameters), and predict_dist adds them back to the raw
-            # margins, so a booster reloaded without them cannot forecast. Save them next
-            # to it -- see reforecast_m5._lightgbm_start_values.
             json.dump(np.asarray(param_sampler.best_model.start_values).tolist(),
                       open(os.path.join(model_folder_path, "start_values.json"), "w"))
         best_val_loss, stop = param_sampler.best_val_loss, False
@@ -160,9 +167,9 @@ if __name__ == "__main__":
         accelerator = Accelerator(cpu=parser_args.cpu)
         device = accelerator.device
         model.to(device)
-        optimizer = AdamW(model.parameters(), lr=6e-4, betas=(0.9, 0.95), weight_decay=1e-1)
+        optimizer = AdamW(model.parameters(), lr=parser_args.lr, betas=(0.9, 0.95), weight_decay=1e-1)
         model, optimizer, train_dataloader, valid_dataloader = accelerator.prepare(model, optimizer, train_dataloader, valid_dataloader)
-        early_stop = EarlyStop(logger, patience=20, min_delta=1e-3)
+        early_stop = EarlyStop(logger, patience=parser_args.patience, min_delta=1e-3)
 
         # Training loop
         history = { 'train_loss': [], 'val_loss': []}
@@ -206,7 +213,11 @@ if __name__ == "__main__":
                 'epoch': epoch,
                 'early_stop': stop,
                 'validation_best': best_val_loss,
-                'seed':parser_args.seed}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
+                'seed':parser_args.seed,
+                'batch_size': parser_args.batch_size,
+                'lr': parser_args.lr,
+                'patience': parser_args.patience,
+                'tag': parser_args.tag}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
 
 
     # Load the model from disk
@@ -217,9 +228,10 @@ if __name__ == "__main__":
     model_builder.build(data_info, **model_params)
     model = model_builder.get_model()
 
-    # For LightGBMLSS, load the booster if present
+    # For LightGBMLSS, load the booster and the start_values it was trained with
     if experiment_info['model'] == 'lightgbm':
         model.booster = lgb.Booster(model_file=os.path.join(model_folder_path, "model_state.txt"))
+        model.start_values = np.asarray(json.load(open(os.path.join(model_folder_path, "start_values.json"), "r")))
     else:
         # Deep models: load state dict as before
         model_state = torch.load(os.path.join(model_folder_path, "model_state.model"))
@@ -231,7 +243,6 @@ if __name__ == "__main__":
     mean_forecasts, quantile_forecasts = [], [] 
 
     if model_builder.model == "lightgbm":
-        model = param_sampler.best_model # TODO: load the best model from saved version...
         for i, tab in enumerate(test_tabular):
             logger.log("Timestep " + str(i+1) + " out of " + str(data_info['h']))
             X_test, _ = tab
