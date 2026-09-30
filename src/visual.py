@@ -41,6 +41,21 @@ import logging
 from typing import IO
 import sys
 
+
+def run_provenance():
+    """Which cluster submission produced this run, for experiment.json.
+
+    `run_id` names the folder under runs/ on the cluster holding the exact code used
+    (set by cluster/runtime.sh); `slurm_job` matches the job's log file name. Both are
+    None when not run through the cluster tooling, e.g. locally.
+    """
+    if 'SLURM_ARRAY_JOB_ID' in os.environ:
+        slurm_job = f"{os.environ['SLURM_ARRAY_JOB_ID']}_{os.environ['SLURM_ARRAY_TASK_ID']}"
+    else:
+        slurm_job = os.environ.get('SLURM_JOB_ID')
+    return {'run_id': os.environ.get('ITS_RUN_ID'), 'slurm_job': slurm_job}
+
+
 class Logger():
 
     def __init__(self, disable=False, stdout: IO[str] = sys.stdout) -> None:

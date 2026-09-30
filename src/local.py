@@ -7,7 +7,7 @@ from datetime import datetime
 import json
 
 from dataloader import load_raw, create_datasets
-from visual import Logger
+from visual import Logger, run_provenance
 from models import LocalModel
 from measures import compute_intermittent_indicators, quantile_loss_scaled_mae, quantile_loss, quantile_loss_scaled_in_sample, rmsse, m5_competition_metrics, dataset_qlevels, QLEVELS
 
@@ -71,7 +71,8 @@ if __name__ == "__main__":
     quantile_forecasts_all, quantile_forecasts = quantile_forecasts, quantile_forecasts[:, :, :len(QLEVELS)]
     json.dump({'datetime': dt, 
                 'dataset': parser_args.dataset_name, 
-                'model': parser_args.model}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
+                'model': parser_args.model,
+                **run_provenance()}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
 
 
     logger.log("Computing performance measures")

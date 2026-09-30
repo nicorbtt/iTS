@@ -17,7 +17,7 @@ os.environ['PYTORCH_ENABLE_MPS_FALLBACK'] = "1"
 os.environ['PYTORCH_MPS_HIGH_WATERMARK_RATIO'] = "0.0"
 
 from dataloader import load_raw, create_datasets, create_dataloaders, create_tabular
-from visual import learning_curves, Logger
+from visual import learning_curves, Logger, run_provenance
 from models import ModelConfigBuilder, forward, predict, EarlyStop, ParamSampler
 from measures import compute_intermittent_indicators, quantile_loss, quantile_loss_scaled_in_sample, rmsse, quantile_loss_scaled_mae, m5_competition_metrics, dataset_qlevels, QLEVELS
 
@@ -217,7 +217,8 @@ if __name__ == "__main__":
                 'batch_size': parser_args.batch_size,
                 'lr': parser_args.lr,
                 'patience': parser_args.patience,
-                'tag': parser_args.tag}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
+                'tag': parser_args.tag,
+                **run_provenance()}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
 
 
     # Load the model from disk

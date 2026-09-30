@@ -172,7 +172,6 @@ develope.ipynb
 
 
 dockerscript.sh
-.dockerignore
 slurm/
 
 .Rdata
@@ -184,3 +183,8 @@ README.html
 README_files/
 
 src/nic/
+
+# cluster tooling: personal settings and local bookkeeping stay out of the repo
+cluster/config.env
+cluster/.runs.log
+cluster/.image_built

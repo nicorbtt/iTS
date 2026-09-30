@@ -1,0 +1,15 @@
+# Allow-list: the build context is only what the image needs. Everything else (src/nic
+# alone is 1.8 GB, trained_models/ far more) would otherwise be sent to the daemon.
+*
+!environment.yml
+!packages/
+!data/
+
+**/__pycache__
+**/*.pyc
+**/.git
+**/.DS_Store
+**/.ipynb_checkpoints
+data/OnlineRetail_OLD
+data/datasets.R
+data/datasets.ipynb
