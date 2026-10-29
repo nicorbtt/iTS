@@ -374,9 +374,13 @@ def create_dataloaders(config, datasets, data_info, batch_size=128, num_batches_
                                                   freq=data_info['freq'], 
                                                   data=datasets['valid'],
                                                   batch_size=batch_size)
+    # The test forecasts cover the last h steps of datasets['test'], so they are made from
+    # datasets['valid'] (the same series without those h steps), as local.py does: the
+    # test split sampler cuts the context at the END of the series it is given. Built on
+    # datasets['test'], the context ended with the test actuals themselves.
     test_dataloader = create_test_dataloader(config=config, 
                                              freq=data_info['freq'], 
-                                             data=datasets['test'], 
+                                             data=datasets['valid'], 
                                              batch_size=batch_size)
     return (train_dataloader, valid_dataloader, test_dataloader)
     
@@ -463,10 +467,11 @@ def create_tabular(config, datasets, data_info, train_tab_len = None):
 
     valid_tabular = [(X, y) for X, y in zip(X_list, y_list)]
 
+    # Context from datasets['valid'], not datasets['test']: see create_dataloaders.
     test_dataloader = create_test_dataloader(config=config, 
                                              freq=data_info['freq'], 
-                                             data=datasets['test'], 
-                                             batch_size=len(datasets['test']))
+                                             data=datasets['valid'], 
+                                             batch_size=len(datasets['valid']))
     batch = next(iter(test_dataloader))
     X = np.concatenate([
             batch['static_categorical_features'].numpy(),
