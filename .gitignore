@@ -163,6 +163,7 @@ cython_debug/
 data/*
 !data/datasets.R
 !data/datasets.ipynb
+!data/m5_levels.py
 packages/*
 trained_models
 access.token
