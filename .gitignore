@@ -183,8 +183,16 @@ README.html
 README_files/
 
 src/nic/
+# per-series score cache for the rebuttal analysis (regenerate with model_comparison.build_per_series_cache)
+cache/per_series/
 
 # cluster tooling: personal settings and local bookkeeping stay out of the repo
 cluster/config.env
 cluster/.runs.log
 cluster/.image_built
+
+# result trees of the side studies (each is the --out_root of its runs) and their staging
+trained_models_*/
+lag_experiments/
+lag_experiments_postfix/
+.vscode/
