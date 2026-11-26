@@ -19,7 +19,7 @@ os.environ['PYTORCH_MPS_HIGH_WATERMARK_RATIO'] = "0.0"
 from dataloader import load_raw, create_datasets, create_dataloaders, create_tabular
 from visual import learning_curves, Logger, run_provenance
 from models import ModelConfigBuilder, forward, predict, EarlyStop, ParamSampler
-from measures import compute_intermittent_indicators, quantile_loss, quantile_loss_scaled_in_sample, rmsse, quantile_loss_scaled_mae, m5_competition_metrics, dataset_qlevels, QLEVELS
+from measures import compute_intermittent_indicators, quantile_loss, quantile_loss_scaled_in_sample, rmsse, quantile_loss_scaled_mae, m5_competition_metrics, dataset_qlevels, is_m5, QLEVELS
 
 from torch.optim import AdamW
 from accelerate import Accelerator
@@ -312,7 +312,7 @@ if __name__ == "__main__":
             'non-smooth': rmsse(actuals[idx_non_smooth,:], mean_forecasts[idx_non_smooth,:], insample[idx_non_smooth,:])
             }
         }
-    if parser_args.dataset_name == "M5":
+    if is_m5(parser_args.dataset_name):
         logger.log("Computing the M5 competition measures (wRMSSE, wSPL)")
         metrics.update(m5_competition_metrics(
             mean_forecasts, quantile_forecasts_all,

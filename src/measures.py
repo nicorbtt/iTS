@@ -236,6 +236,11 @@ def pis(actual, pred):
 # and the pinball loss carries no factor 2 -- unlike `quantile_loss_` above, which is twice
 # the M5 pinball loss.
 #
+# The aggregated data sets M5_L11 (item x state) and M5_L10 (item), built by
+# data/m5_levels.py, are scored the same way with the weights of their own level: their
+# data/<name>/WeightsM5.csv holds only that level's block of the M5 file, so at every level
+# the weights are the first N rows of WeightsM5.csv.
+#
 # Validated against published reference values at the bottom level. Sbrana (2025),
 # "Markov Walk and Walmart sales prediction", JORS,
 # doi:10.1080/01605682.2025.2569661, Tables 1-2, L12 column: naive 1.253 and seasonal
@@ -244,11 +249,19 @@ def pis(actual, pred):
 
 M5_H = 28
 M5_N_BOTTOM = 30490
+# The M5 data sets (hierarchy level -> number of series): scored with wRMSSE / wSPL and
+# forecast at the M5 uncertainty levels too.
+M5_DATASETS = {'M5': M5_N_BOTTOM, 'M5_L11': 9147, 'M5_L10': 3049}
 # The quantile levels this project forecasts, and the nine of the M5 uncertainty
 # track. `local.py` / `global.py` forecast the union of the two on M5, so that the
 # sQL tables and the M5 wSPL can both be computed from the same run.
 QLEVELS = [0.5, 0.8, 0.9, 0.95, 0.99]
 M5_UNCERTAINTY_QLEVELS = [0.005, 0.025, 0.165, 0.25, 0.5, 0.75, 0.835, 0.975, 0.995]
+
+
+def is_m5(dataset_name):
+    """Whether `dataset_name` is M5 or one of its aggregated levels."""
+    return dataset_name in M5_DATASETS
 
 
 def dataset_qlevels(dataset_name, qlevels=QLEVELS):
@@ -258,7 +271,7 @@ def dataset_qlevels(dataset_name, qlevels=QLEVELS):
     built in this order can be sliced with `[:, :, :len(qlevels)]` and handed
     unchanged to `quantile_loss` and friends, which index positionally.
     """
-    if dataset_name != "M5":
+    if not is_m5(dataset_name):
         return list(qlevels)
     return list(qlevels) + [q for q in M5_UNCERTAINTY_QLEVELS if q not in qlevels]
 
@@ -283,10 +296,10 @@ def m5_scales(insample):
 
 
 class M5Weighting:
-    """Bottom-level M5 weights and scaling denominators.
+    """M5 weights and scaling denominators, at the level of `data_folder`.
 
     `data` may be passed to avoid re-reading the 120 MB `data.csv`; it must be the
-    *unfiltered* (30490, 1969) matrix, in the row order of that file. Series that
+    *unfiltered* (N, 1969) matrix, in the row order of that file. Series that
     `dataloader.create_datasets` drops (any NaN, or all-zero over the training window) are
     dropped here too, so the arrays line up with the forecasts written by `local.py` /
     `global.py`, and the weights are renormalised over what is left.
@@ -297,16 +310,19 @@ class M5Weighting:
         if data is None:
             data = pd.read_csv(os.path.join(data_folder, "data.csv")).values
         data = np.asarray(data, dtype=np.float64)
-        assert data.shape[0] == M5_N_BOTTOM, f"expected {M5_N_BOTTOM} series, got {data.shape[0]}"
-        # WeightsM5.csv holds the whole hierarchy bottom-up; level 12 is its first block
+        n = data.shape[0]
+        assert n in M5_DATASETS.values(), f"{n} series is not an M5 level"
+        # data/M5/WeightsM5.csv holds the whole hierarchy bottom-up, so level 12 is its
+        # first block; the aggregated levels' files hold only their own block
         weights = pd.read_csv(os.path.join(data_folder, "WeightsM5.csv"))["weight"].values
-        w_bottom = weights[:M5_N_BOTTOM]
+        assert len(weights) >= n, f"{data_folder}/WeightsM5.csv has {len(weights)} rows, need {n}"
+        w_bottom = weights[:n]
 
         # sanity check: the weights file must line up with the rows of data.csv, i.e.
         # zero weight <=> zero units over the 28 days the weights are built from
         zero_sales = data[:, -2 * h:-h].sum(axis=1) == 0
         assert np.array_equal(zero_sales, w_bottom == 0), \
-            "WeightsM5.csv is not aligned with data/M5/data.csv"
+            f"WeightsM5.csv is not aligned with {data_folder}/data.csv"
 
         # same row filter as dataloader.create_datasets
         self.keep = ~np.any(np.isnan(data), axis=1) & ~np.all(data[:, :-2 * h] == 0, axis=1)

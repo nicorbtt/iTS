@@ -9,7 +9,7 @@ import json
 from dataloader import load_raw, create_datasets
 from visual import Logger, run_provenance
 from models import LocalModel
-from measures import compute_intermittent_indicators, quantile_loss_scaled_mae, quantile_loss, quantile_loss_scaled_in_sample, rmsse, m5_competition_metrics, dataset_qlevels, QLEVELS
+from measures import compute_intermittent_indicators, quantile_loss_scaled_mae, quantile_loss, quantile_loss_scaled_in_sample, rmsse, m5_competition_metrics, dataset_qlevels, is_m5, QLEVELS
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="iLocGlob: global vs local models for intermittent time series forecasting")
@@ -105,7 +105,7 @@ if __name__ == "__main__":
             'non-smooth' : rmsse(actuals[non_smooth,:], mean_forecasts[non_smooth,:], insample[non_smooth,:])         
             }
     }
-    if parser_args.dataset_name == "M5":
+    if is_m5(parser_args.dataset_name):
         logger.log("Computing the M5 competition measures (wRMSSE, wSPL)")
         metrics.update(m5_competition_metrics(
             mean_forecasts, quantile_forecasts_all,
