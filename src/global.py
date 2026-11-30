@@ -259,8 +259,12 @@ if __name__ == "__main__":
         device = accelerator.device
         model.to(device)
 
+        # Count the batches once. Calling len(list(test_dataloader)) inside the loop, as
+        # this did, rebuilt the whole test set at every batch -- quadratic in the number of
+        # batches, and most of the wall-clock of an M5 run (239 batches). Logging only.
+        n_batches = len(list(test_dataloader))
         for i, batch in enumerate(test_dataloader):
-            logger.log("Batch " + str(i+1) + " out of " + str(len(list(test_dataloader))))
+            logger.log("Batch " + str(i+1) + " out of " + str(n_batches))
             forecast_samples = predict(model, batch, device, CONFIG)
             mean_forecasts.append(forecast_samples.mean(axis=1))
             quantile_forecasts.append(np.quantile(forecast_samples, qlevels, axis=1).transpose(1,2,0))
