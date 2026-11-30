@@ -191,7 +191,9 @@ if __name__ == "__main__":
                 for idx, batch in enumerate(valid_dataloader):
                     loss = forward(model, batch, device, CONFIG)
                     val_loss += loss.item()
-            history['val_loss'].append(val_loss / idx)
+            # max(idx, 1): a data set (or subset) with one validation batch has idx 0; with
+            # more batches this is the division the paper's runs used
+            history['val_loss'].append(val_loss / max(idx, 1))
             logger.log_epoch(epoch, history)
             # 3. Early Stopping
             early_stop.update(model, epoch, history['val_loss'][-1])
