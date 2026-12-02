@@ -46,7 +46,7 @@ if __name__ == "__main__":
     parser.add_argument('--log', '-log', action='store_true', help='Whether to save the log')
     parser.add_argument('--seed', type=int, default=42, help='Seed for reproducibility, default is 42')
     parser.add_argument('--lr', type=float, default=6e-4, help='AdamW learning rate, default is 6e-4 (the value used in the paper)')
-    parser.add_argument('--lgbm_legacy', action='store_true', help='(lightgbm) reproduce the paper runs exactly: configurations scored with the response functions applied twice. Off by default: it is a bug')
+    parser.add_argument('--lgbm_legacy', action='store_true', help='(lightgbm) reproduce the paper runs exactly: configurations scored with the response functions applied twice, and the last configuration saved instead of the selected one. Off by default: both are bugs')
     parser.add_argument('--one_shot_samples', type=int, default=10000, help='Sample paths drawn by the one-shot models (patchTST, tide, feedforward, dlinear) to estimate the forecast quantiles and mean, default is 10000 (the value used in the paper)')
     parser.add_argument('--patience', type=int, default=20, help='Early-stopping patience in epochs, default is 20 (the value used in the paper)')
     parser.add_argument('--out_root', type=str, default=None, help='Root folder for the run, default is trained_models/. Set it to keep a study out of the main tree')
@@ -127,7 +127,7 @@ if __name__ == "__main__":
 
         logger.log(f"Building the model")
         model = model_builder.get_model()
-        param_sampler = ParamSampler()
+        param_sampler = ParamSampler(legacy=parser_args.lgbm_legacy)
 
         history = {'train_loss': [], 'val_loss': []}
         for epoch in range(parser_args.num_epochs):
@@ -151,8 +151,14 @@ if __name__ == "__main__":
             except Exception as e:
                 logger.log(f"Error occurred at iteration {epoch}: {e}")
 
-        # Save the best LightGBMLSS model's booster
-        if param_sampler.best_model is not None and hasattr(param_sampler.best_model, 'booster'):
+        # Save the selected LightGBMLSS booster, snapshotted when it was scored
+        if param_sampler.best_model_str is not None:
+            with open(os.path.join(model_folder_path, "model_state.txt"), "w") as f:
+                f.write(param_sampler.best_model_str)
+            json.dump(param_sampler.best_start_values.tolist(),
+                      open(os.path.join(model_folder_path, "start_values.json"), "w"))
+        elif param_sampler.best_model is not None and hasattr(param_sampler.best_model, 'booster'):
+            # --lgbm_legacy: best_model is the live object, i.e. the LAST configuration trained
             param_sampler.best_model.booster.save_model(os.path.join(model_folder_path, "model_state.txt"))
             json.dump(np.asarray(param_sampler.best_model.start_values).tolist(),
                       open(os.path.join(model_folder_path, "start_values.json"), "w"))

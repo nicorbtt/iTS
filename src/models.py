@@ -700,7 +700,13 @@ class EarlyStop():
 
 class ParamSampler():
 
-    def __init__(self, param_space=None):
+    def __init__(self, param_space=None, legacy=False):
+        # legacy=True keeps a *reference* to the model, as the paper's runs did: the same
+        # LightGBMLSS object is retrained at every iteration, so the "best" model saved at
+        # the end was in fact the last configuration tried. The default keeps a copy.
+        self.legacy = legacy
+        self.best_model_str = None
+        self.best_start_values = None
         self.param_space = param_space or {
             "learning_rate": ("float", {"low": 5e-3, "high": 0.1, "log": True}),
             "max_depth": ("int", {"low": 4, "high": 10, "log": False}),
@@ -749,6 +755,11 @@ class ParamSampler():
             self.best_iter = iter_num
             if model is not None:
                 self.best_model = model
+                if not self.legacy and getattr(model, 'booster', None) is not None:
+                    # snapshot now: model.booster is replaced at the next iteration.
+                    # model_to_string() keeps the best iteration when early stopping set one.
+                    self.best_model_str = model.booster.model_to_string()
+                    self.best_start_values = np.asarray(model.start_values).copy()
 
 
 class LocalModel:
