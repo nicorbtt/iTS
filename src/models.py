@@ -566,7 +566,14 @@ def forward(model, batch, device, config):
 #     return(loss)
 
 ### Generate forecasts
-def predict(model, batch, device, config):
+def predict(model, batch, device, config, n_samples=10000):
+    """Forecast sample paths, shaped (series, samples, horizon).
+
+    `n_samples` is the number of draws for the one-shot models (PatchTST, TiDE, FNN,
+    DLinear), which sample the whole horizon straight from the distribution head; the
+    paper used 10000. The autoregressive models draw `num_parallel_samples` paths, set in
+    their config, and LightGBMLSS is forecast in global.py, not here.
+    """
     predictions = None
     if isinstance(model, PatchTSTModel):
         distr_args, loc, scale = model(
@@ -575,7 +582,7 @@ def predict(model, batch, device, config):
         )
         predictions = model.distr_output.distribution(
             distr_args, loc=loc, scale=scale
-        ).sample(torch.Size([10000])).detach().cpu().numpy().swapaxes(0,1)
+        ).sample(torch.Size([n_samples])).detach().cpu().numpy().swapaxes(0,1)
     if isinstance(model, TiDEModel):
         distr_args, loc, scale = model(
             feat_static_real=torch.zeros((batch['past_values'].shape[0], 1), device=device),
@@ -587,7 +594,7 @@ def predict(model, batch, device, config):
         )
         predictions = model.distr_output.distribution(
             distr_args, loc=loc, scale=scale
-        ).sample(torch.Size([10000])).detach().cpu().numpy().swapaxes(0,1)
+        ).sample(torch.Size([n_samples])).detach().cpu().numpy().swapaxes(0,1)
     if isinstance(model, TimeSeriesTransformerForPrediction):
         predictions = model.generate(
             static_categorical_features=batch["static_categorical_features"].to(device) if config.num_static_categorical_features > 0 else None,
@@ -631,7 +638,7 @@ def predict(model, batch, device, config):
             )
         predictions = model.distr_output.distribution(
             distr_args, loc=loc, scale=scale
-            ).sample(torch.Size([10000])).detach().cpu().numpy().swapaxes(0,1)
+            ).sample(torch.Size([n_samples])).detach().cpu().numpy().swapaxes(0,1)
     if isinstance(model, DLinearModel):
         distr_args, loc, scale = model(
             batch['past_values'].to(device),
@@ -639,7 +646,7 @@ def predict(model, batch, device, config):
             )
         predictions = model.distr_output.distribution(
             distr_args, loc=loc, scale=scale
-            ).sample(torch.Size([10000])).detach().cpu().numpy().swapaxes(0,1)
+            ).sample(torch.Size([n_samples])).detach().cpu().numpy().swapaxes(0,1)
     if isinstance(model, LightGBMLSS):
         predictions = model.predict(batch, pred_type="samples", n_samples=10000).values
     return(predictions)

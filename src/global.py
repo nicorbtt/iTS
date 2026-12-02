@@ -46,6 +46,7 @@ if __name__ == "__main__":
     parser.add_argument('--log', '-log', action='store_true', help='Whether to save the log')
     parser.add_argument('--seed', type=int, default=42, help='Seed for reproducibility, default is 42')
     parser.add_argument('--lr', type=float, default=6e-4, help='AdamW learning rate, default is 6e-4 (the value used in the paper)')
+    parser.add_argument('--one_shot_samples', type=int, default=10000, help='Sample paths drawn by the one-shot models (patchTST, tide, feedforward, dlinear) to estimate the forecast quantiles and mean, default is 10000 (the value used in the paper)')
     parser.add_argument('--patience', type=int, default=20, help='Early-stopping patience in epochs, default is 20 (the value used in the paper)')
     parser.add_argument('--out_root', type=str, default=None, help='Root folder for the run, default is trained_models/. Set it to keep a study out of the main tree')
     parser.add_argument('--tag', type=str, default=None, help='Free-form label inserted in the run folder name and recorded in experiment.json, default is None')
@@ -219,6 +220,7 @@ if __name__ == "__main__":
                 'batch_size': parser_args.batch_size,
                 'lr': parser_args.lr,
                 'patience': parser_args.patience,
+                'one_shot_samples': parser_args.one_shot_samples,
                 'tag': parser_args.tag,
                 **run_provenance()}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
 
@@ -267,7 +269,7 @@ if __name__ == "__main__":
         n_batches = len(list(test_dataloader))
         for i, batch in enumerate(test_dataloader):
             logger.log("Batch " + str(i+1) + " out of " + str(n_batches))
-            forecast_samples = predict(model, batch, device, CONFIG)
+            forecast_samples = predict(model, batch, device, CONFIG, n_samples=parser_args.one_shot_samples)
             mean_forecasts.append(forecast_samples.mean(axis=1))
             quantile_forecasts.append(np.quantile(forecast_samples, qlevels, axis=1).transpose(1,2,0))
         mean_forecasts = np.vstack(mean_forecasts)
