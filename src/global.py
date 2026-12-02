@@ -46,6 +46,7 @@ if __name__ == "__main__":
     parser.add_argument('--log', '-log', action='store_true', help='Whether to save the log')
     parser.add_argument('--seed', type=int, default=42, help='Seed for reproducibility, default is 42')
     parser.add_argument('--lr', type=float, default=6e-4, help='AdamW learning rate, default is 6e-4 (the value used in the paper)')
+    parser.add_argument('--lgbm_legacy', action='store_true', help='(lightgbm) reproduce the paper runs exactly: configurations scored with the response functions applied twice. Off by default: it is a bug')
     parser.add_argument('--one_shot_samples', type=int, default=10000, help='Sample paths drawn by the one-shot models (patchTST, tide, feedforward, dlinear) to estimate the forecast quantiles and mean, default is 10000 (the value used in the paper)')
     parser.add_argument('--patience', type=int, default=20, help='Early-stopping patience in epochs, default is 20 (the value used in the paper)')
     parser.add_argument('--out_root', type=str, default=None, help='Root folder for the run, default is trained_models/. Set it to keep a study out of the main tree')
@@ -140,7 +141,7 @@ if __name__ == "__main__":
                 val_loss = []
                 for i, tab in enumerate(valid_tabular):
                     logger.log("Timestep " + str(i+1) + " out of " + str(data_info['h']))
-                    loss = forward(model, tab, "cpu", config=CONFIG)
+                    loss = forward(model, tab, "cpu", config=CONFIG, lgbm_legacy=parser_args.lgbm_legacy)
                     val_loss.append(loss)
                 history['train_loss'].append(None)
                 history['val_loss'].append(np.mean(val_loss))
@@ -221,6 +222,7 @@ if __name__ == "__main__":
                 'lr': parser_args.lr,
                 'patience': parser_args.patience,
                 'one_shot_samples': parser_args.one_shot_samples,
+                'lgbm_legacy': parser_args.lgbm_legacy if parser_args.model == 'lightgbm' else None,
                 'tag': parser_args.tag,
                 **run_provenance()}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
 

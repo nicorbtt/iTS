@@ -468,7 +468,24 @@ class ModelConfigBuilder:
             return {key: self.params[key] for key in self._TUNABLE_PARAMS_LIGHTGBM}
 
 ### Forward step
-def forward(model, batch, device, config):
+def lgbm_nll(model, X, y):
+    """Mean negative log-likelihood of y under a LightGBMLSS model's predictive distribution.
+
+    predict(pred_type="parameters") already applies the response functions, so the
+    distribution is built from those parameters directly. (The legacy path below hands
+    them to dist.get_params_loss, which applies the response functions a second time.)
+    """
+    params = model.predict(X, pred_type="parameters")
+    # float32, as the package itself evaluates them: the Tweedie log_prob builds float32
+    # tensors internally and fails on float64 inputs. The sum is taken in float64.
+    t = torch.tensor(np.asarray(params.values, dtype=np.float32))
+    dist = model.dist.distribution(
+        **{name: t[:, i] for i, name in enumerate(model.dist.distribution_arg_names)})
+    y = torch.tensor(np.asarray(y, dtype=np.float32))
+    return (-torch.nansum(dist.log_prob(y).double()) / len(y)).item()
+
+
+def forward(model, batch, device, config, lgbm_legacy=False):
     loss = None
     # def _ensure_channel_dim(tensor):
     #     return tensor.unsqueeze(-1) if tensor.dim() == 2 else tensor
@@ -547,7 +564,14 @@ def forward(model, batch, device, config):
             past_observed_values = batch['past_observed_mask'].to(device),
             future_observed_values = batch['future_observed_mask'].to(device),
         ).mean()
+    if isinstance(model, LightGBMLSS) and not lgbm_legacy:
+        X, y = batch
+        return lgbm_nll(model, X, y)
     if isinstance(model, LightGBMLSS):
+        # LEGACY (the paper's runs): the parameters are already on the response scale, and
+        # get_params_loss applies the response functions again -- e.g. NegBin probs pass
+        # through sigmoid twice and are confined to (0.50, 0.73). Kept only to reproduce
+        # those runs; see lgbm_nll.
         X, y = batch
         params_pred = model.predict(X, pred_type="parameters").values  
         _, nll = model.dist.get_params_loss(params_pred, 
