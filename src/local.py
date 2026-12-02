@@ -17,6 +17,7 @@ if __name__ == "__main__":
     parser.add_argument('--model', type=str, choices=['ISQ', 'iETS', 'tweedieGP', 'MW', 'gasNB'], required=True, help="Specify model")
     parser.add_argument('--silent', '-s', action='store_true', help='Silent, i.e. no verbose')
     parser.add_argument('--log', '-log', action='store_true', help='Whether to save the log')
+    parser.add_argument('--out_root', type=str, default=None, help='Root folder for the run, default is trained_models/. Set it to keep a study out of the main tree')
     parser_args = parser.parse_args()
 
 
@@ -26,7 +27,10 @@ if __name__ == "__main__":
         parser_args.dataset_name + "__" +
         dt
     )
-    trained_models_dir = "/opt/trained_models" if os.environ.get("IS_DOCKER") == "1" else os.path.join(os.getcwd(), "trained_models")
+    trained_models_dir = (
+        parser_args.out_root if parser_args.out_root
+        else ("/opt/trained_models" if os.environ.get("IS_DOCKER") == "1"
+              else os.path.join(os.getcwd(), "trained_models")))
     model_folder_path = os.path.join(trained_models_dir, model_folder_name)
     if not os.path.exists(model_folder_path):
         os.makedirs(model_folder_path)
