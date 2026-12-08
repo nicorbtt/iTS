@@ -699,6 +699,44 @@ def predict(model, batch, device, config, n_samples=10000):
     return(predictions)
 
 
+AUTOREGRESSIVE_MODELS = (DeepARModel, TimeSeriesTransformerForPrediction,
+                         InformerForPrediction, AutoformerForPrediction)
+
+
+def _set_num_parallel_samples(model, config, k):
+    """deepAR reads the count from the config dict passed to `predict`; the transformer
+    family reads it from the model's own config inside `generate()`. Set both."""
+    if isinstance(config, dict):
+        config['num_parallel_samples'] = k
+    else:
+        config.num_parallel_samples = k
+        if hasattr(model, "config"):
+            model.config.num_parallel_samples = k
+
+
+def predict_autoregressive(model, batch, device, config, n_samples):
+    """`n_samples` forecast paths of an autoregressive model, shaped (series, samples, horizon).
+
+    These models decode one step at a time, `num_parallel_samples` paths per pass (100 for
+    deepAR, 200 for the transformer family), and more paths in one pass would multiply the
+    decoder's memory. So the paths are drawn in passes of that size and concatenated, which
+    is the same iid sample as a single call. The paper's results use 2000 paths.
+    """
+    chunk = config['num_parallel_samples'] if isinstance(config, dict) else config.num_parallel_samples
+    out, drawn = [], 0
+    try:
+        while drawn < n_samples:
+            k = min(chunk, n_samples - drawn)
+            _set_num_parallel_samples(model, config, k)
+            paths = predict(model, batch, device, config)
+            assert paths.shape[1] == k, f"asked for {k} paths, got {paths.shape[1]}"
+            out.append(paths)
+            drawn += k
+    finally:
+        _set_num_parallel_samples(model, config, chunk)
+    return np.concatenate(out, axis=1)
+
+
 class EarlyStop():
     def __init__(self, logger, patience=20, min_delta = 0.001) -> None:
         self.best_val_loss = np.inf

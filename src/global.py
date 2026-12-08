@@ -18,7 +18,7 @@ os.environ['PYTORCH_MPS_HIGH_WATERMARK_RATIO'] = "0.0"
 
 from dataloader import load_raw, create_datasets, create_dataloaders, create_tabular
 from visual import learning_curves, Logger, run_provenance
-from models import ModelConfigBuilder, forward, predict, EarlyStop, ParamSampler
+from models import ModelConfigBuilder, forward, predict, predict_autoregressive, AUTOREGRESSIVE_MODELS, EarlyStop, ParamSampler
 from measures import compute_intermittent_indicators, quantile_loss, quantile_loss_scaled_in_sample, rmsse, quantile_loss_scaled_mae, m5_competition_metrics, dataset_qlevels, is_m5, QLEVELS
 
 from torch.optim import AdamW
@@ -48,6 +48,7 @@ if __name__ == "__main__":
     parser.add_argument('--lr', type=float, default=6e-4, help='AdamW learning rate, default is 6e-4 (the value used in the paper)')
     parser.add_argument('--lgbm_legacy', action='store_true', help='(lightgbm) reproduce the paper runs exactly: configurations scored with the response functions applied twice, and the last configuration saved instead of the selected one. Off by default: both are bugs')
     parser.add_argument('--one_shot_samples', type=int, default=10000, help='Sample paths drawn by the one-shot models (patchTST, tide, feedforward, dlinear) to estimate the forecast quantiles and mean, default is 10000 (the value used in the paper)')
+    parser.add_argument('--ar_samples', type=int, default=2000, help='Sample paths drawn by the autoregressive models (deepAR, transformer, informer, autoformer) to estimate the forecast quantiles and mean, decoded num_parallel_samples (100 for deepAR, 200 for the others) at a time, default is 2000 (the value used in the paper)')
     parser.add_argument('--patience', type=int, default=20, help='Early-stopping patience in epochs, default is 20 (the value used in the paper)')
     parser.add_argument('--out_root', type=str, default=None, help='Root folder for the run, default is trained_models/. Set it to keep a study out of the main tree')
     parser.add_argument('--tag', type=str, default=None, help='Free-form label inserted in the run folder name and recorded in experiment.json, default is None')
@@ -228,6 +229,9 @@ if __name__ == "__main__":
                 'lr': parser_args.lr,
                 'patience': parser_args.patience,
                 'one_shot_samples': parser_args.one_shot_samples,
+                # paths the forecasts of an autoregressive model are drawn from (model_params.json
+                # keeps num_parallel_samples, the paths decoded per pass)
+                'num_parallel_samples': parser_args.ar_samples if parser_args.model in ['deepAR', 'transformer', 'informer', 'autoformer'] else None,
                 'lgbm_legacy': parser_args.lgbm_legacy if parser_args.model == 'lightgbm' else None,
                 'tag': parser_args.tag,
                 **run_provenance()}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
@@ -277,7 +281,10 @@ if __name__ == "__main__":
         n_batches = len(list(test_dataloader))
         for i, batch in enumerate(test_dataloader):
             logger.log("Batch " + str(i+1) + " out of " + str(n_batches))
-            forecast_samples = predict(model, batch, device, CONFIG, n_samples=parser_args.one_shot_samples)
+            if isinstance(model, AUTOREGRESSIVE_MODELS):
+                forecast_samples = predict_autoregressive(model, batch, device, CONFIG, parser_args.ar_samples)
+            else:
+                forecast_samples = predict(model, batch, device, CONFIG, n_samples=parser_args.one_shot_samples)
             mean_forecasts.append(forecast_samples.mean(axis=1))
             quantile_forecasts.append(np.quantile(forecast_samples, qlevels, axis=1).transpose(1,2,0))
         mean_forecasts = np.vstack(mean_forecasts)
