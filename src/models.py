@@ -33,6 +33,29 @@ from lightgbmlss.model import LightGBMLSS
 from lightgbmlss.distributions.NegativeBinomial import NegativeBinomial
 from lightgbmlss.distributions.Tweedie import TweedieDistribution
 from lightgbmlss.distributions.HurdleShiftedNegativeBinomial import HurdleShiftedNegativeBinomial
+from lightgbmlss.distributions import Tweedie as _lgbmlss_tweedie
+
+# PATCH (LightGBMLSS Tweedie). Tweedie.log_prob allocates its output with torch's *default*
+# dtype (float32) and then fills it with values computed in the dtype of the parameters.
+# LightGBM hands the objective float64 scores, so in training the fill fails ("Index put
+# requires the source and destination dtypes match") and no tweedie model can be fitted
+# in the cluster image. The paper's tweedie LightGBM runs were produced in a different
+# (local) environment. Allocating in the parameters' dtype is the one-line fix; it is
+# applied here rather than in packages/ so that it travels with each run's code snapshot
+# and needs no image rebuild. Fold it into packages/lightgbmlss at the next rebuild.
+_tweedie_log_prob = _lgbmlss_tweedie.Tweedie.log_prob
+
+
+def _tweedie_log_prob_dtype_safe(self, value):
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(self.mu.dtype)
+    try:
+        return _tweedie_log_prob(self, value)
+    finally:
+        torch.set_default_dtype(previous)
+
+
+_lgbmlss_tweedie.Tweedie.log_prob = _tweedie_log_prob_dtype_safe
 
 torch.set_num_threads(1)
 
