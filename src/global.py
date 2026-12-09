@@ -16,7 +16,7 @@ if not os.environ.get("IS_DOCKER") == "1":
 os.environ['PYTORCH_ENABLE_MPS_FALLBACK'] = "1"
 os.environ['PYTORCH_MPS_HIGH_WATERMARK_RATIO'] = "0.0"
 
-from dataloader import load_raw, create_datasets, create_dataloaders, create_tabular
+from dataloader import load_raw, create_datasets, create_dataloaders, create_tabular, subset_rows
 from visual import learning_curves, Logger, run_provenance
 from models import ModelConfigBuilder, forward, predict, predict_autoregressive, AUTOREGRESSIVE_MODELS, EarlyStop, ParamSampler
 from measures import compute_intermittent_indicators, quantile_loss, quantile_loss_scaled_in_sample, rmsse, quantile_loss_scaled_mae, m5_competition_metrics, dataset_qlevels, is_m5, QLEVELS
@@ -53,11 +53,15 @@ if __name__ == "__main__":
     parser.add_argument('--out_root', type=str, default=None, help='Root folder for the run, default is trained_models/. Set it to keep a study out of the main tree')
     parser.add_argument('--tag', type=str, default=None, help='Free-form label inserted in the run folder name and recorded in experiment.json, default is None')
     parser.add_argument('--cpu', type=bool, default=False, help='Select the device')
+    parser.add_argument('--subset_size', type=int, default=None, help='Train (and score) on a random subset of this many series of the data set, default is None (all). See dataloader.subset_rows')
+    parser.add_argument('--subset_draw', type=int, default=0, help='Which random subset (--subset_size); subsets of the same draw are nested, default is 0')
     parser.add_argument('--zero_shot_training_dataset', type=str, default=None, help='Specify a different dataset for training')
     parser.add_argument('--max_idle_transforms', type=str, default="10000", help='(mini-batch sampling) Maximum number of times a transformation can receive an input without returning an output. This parameter is intended to catch infinite loops or inefficiencies, when transformations never or rarely return something, default is 10000')
     parser.add_argument('--sample_zero_percentage', type=str, default="1", help='(mini-batch sampling) Maximum percentage of 0s allowed for each sample, default is 1 (i.e. do not discard anything)')
     parser.add_argument('--p_reject', type=str, default="1", help='(mini-batch sampling) Probability of discard, default is 1 (i.e. discard all)')
     parser_args = parser.parse_args()
+    if parser_args.subset_size and parser_args.tag is None:
+        parser_args.tag = f"sub{parser_args.subset_size}-d{parser_args.subset_draw}"
 
     # Set seed (everywhere)
     random.seed(parser_args.seed)
@@ -97,6 +101,14 @@ if __name__ == "__main__":
     # Import data
     logger.log(f"Loading dataset {parser_args.dataset_name}")
     data_raw, data_info = load_raw(dataset_name=parser_args.dataset_name, datasets_folder_path=os.path.join("data"))
+    # A subset of the series: the model is trained and scored on these rows only (the
+    # series ids are their positions in the subset); the full data is kept for the M5 weights
+    data_full, subset = data_raw, None
+    if parser_args.subset_size:
+        subset = subset_rows(len(data_raw), parser_args.subset_size, parser_args.subset_draw)
+        data_raw = data_raw.iloc[subset].reset_index(drop=True)
+        np.save(os.path.join(model_folder_path, "subset_rows.npy"), subset)
+        logger.log(f"Subset of {len(subset)} series (draw {parser_args.subset_draw})")
 
     # Compute intermittent indicators
     logger.log(f"Computing intermittent indicators")
@@ -234,6 +246,12 @@ if __name__ == "__main__":
                 'num_parallel_samples': parser_args.ar_samples if parser_args.model in ['deepAR', 'transformer', 'informer', 'autoformer'] else None,
                 'lgbm_legacy': parser_args.lgbm_legacy if parser_args.model == 'lightgbm' else None,
                 'tag': parser_args.tag,
+                'subset_size': parser_args.subset_size,
+                'subset_draw': parser_args.subset_draw if parser_args.subset_size else None,
+                # the test forecasts are made from a context that ends before the test
+                # period (since commit 2a609a0); runs without this key were forecast from a
+                # context that included the test actuals
+                'test_context': 'valid',
                 **run_provenance()}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
 
 
@@ -348,7 +366,7 @@ if __name__ == "__main__":
             qlevels=qlevels,
             data_folder=os.path.join("data", parser_args.dataset_name),
             h=data_info['h'],
-            data=data_raw.values))
+            data=data_full.values, rows=subset))
 
     json.dump(metrics, open(os.path.join(model_folder_path,"metrics.json"), "w"), indent=4)
     logger.log(f"End. Find results in {model_folder_path}")

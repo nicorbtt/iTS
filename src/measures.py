@@ -305,7 +305,7 @@ class M5Weighting:
     `global.py`, and the weights are renormalised over what is left.
     """
 
-    def __init__(self, data_folder=os.path.join("data", "M5"), h=M5_H, data=None):
+    def __init__(self, data_folder=os.path.join("data", "M5"), h=M5_H, data=None, rows=None):
         self.h = h
         if data is None:
             data = pd.read_csv(os.path.join(data_folder, "data.csv")).values
@@ -326,6 +326,12 @@ class M5Weighting:
 
         # same row filter as dataloader.create_datasets
         self.keep = ~np.any(np.isnan(data), axis=1) & ~np.all(data[:, :-2 * h] == 0, axis=1)
+        # `rows`: score only these rows of `data` (a subset of the series); the weights are
+        # renormalised over them by `weighted`
+        if rows is not None:
+            only = np.zeros(n, dtype=bool)
+            only[rows] = True
+            self.keep &= only
         self.insample = data[self.keep, :-h]
         self.actuals = data[self.keep, -h:]
         self.w_bottom = w_bottom[self.keep]
@@ -352,7 +358,7 @@ class M5Weighting:
 
 def m5_competition_metrics(mean_forecast, quantile_forecasts, subsets,
                            qlevels=QLEVELS, data_folder=os.path.join("data", "M5"),
-                           h=M5_H, data=None, m5=None):
+                           h=M5_H, data=None, m5=None, rows=None):
     """wRMSSE and wSPL at the bottom level, in the shape used by `metrics.json`.
 
     `mean_forecast` is (n, h), `quantile_forecasts` is (n, h, len(qlevels)) with its last
@@ -365,7 +371,7 @@ def m5_competition_metrics(mean_forecast, quantile_forecasts, subsets,
     not cover is simply omitted.
     """
     if m5 is None:
-        m5 = M5Weighting(data_folder, h=h, data=data)
+        m5 = M5Weighting(data_folder, h=h, data=data, rows=rows)
     mean_forecast = np.asarray(mean_forecast, dtype=np.float64)
     quantile_forecasts = np.asarray(quantile_forecasts, dtype=np.float64)
     assert mean_forecast.shape == m5.actuals.shape, \

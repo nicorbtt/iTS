@@ -65,7 +65,19 @@ def load_raw(dataset_name, datasets_folder_path):
     return(data_raw, data_info)
 
 ### Create {training, validation, testing} datasets in the gluonts format
-def create_datasets(data, data_info, na_rm = True, zero_rm=True, zero_id = False):
+def subset_rows(n_series, size, draw):
+    """Rows of a random subset of `size` series out of `n_series`, as sorted indices.
+
+    Subsets of the same `draw` are nested: they are the first `size` entries of one fixed
+    permutation, so the subset of 100 is inside the one of 1000, and so on.
+    """
+    perm = np.random.default_rng(1000 + draw).permutation(n_series)
+    return np.sort(perm[:size])
+
+
+def create_datasets(data, data_info, na_rm = True, zero_rm=True, zero_id = False, ids = None):
+    """`ids`, if given, is the series id (feat_static_cat) of each row of `data`, in place of
+    the running count -- e.g. to forecast series a model was not trained on."""
     @lru_cache(10_000)
     def convert_to_pandas_period(date, freq):
         return pd.Period(date, freq)
@@ -86,6 +98,8 @@ def create_datasets(data, data_info, na_rm = True, zero_rm=True, zero_id = False
             continue
         if zero_rm and np.all(data.values[i,:-h*2]==0):
             continue
+        if ids is not None:
+            tsIdInc = int(ids[i])
         ds_train['target'].append(data.values[i,:-h*2])
         ds_train['feat_static_cat'].append([tsIdInc]); ds_train['item_id'].append(ts_names[i]); ds_train['feat_dynamic_real'].append(None)
         ds_valid['target'].append(data.values[i,:-h])
