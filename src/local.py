@@ -11,6 +11,10 @@ from visual import Logger, run_provenance
 from models import LocalModel
 from measures import compute_intermittent_indicators, quantile_loss_scaled_mae, quantile_loss, quantile_loss_scaled_in_sample, rmsse, m5_competition_metrics, dataset_qlevels, is_m5, QLEVELS
 
+# GAS-NB divergence rule: a series fails if its mean forecast exceeds
+# max(GASNB_FACTOR x the largest value of its history, GASNB_FLOOR)
+GASNB_FACTOR, GASNB_FLOOR = 10.0, 10.0
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="iLocGlob: global vs local models for intermittent time series forecasting")
     parser.add_argument('--dataset_name', type=str, choices=['OnlineRetail', 'Auto', 'RAF', 'carparts', 'syph', 'M5', 'M5_L11', 'M5_L10', 'crime', 'VN1', 'UCI'], required=True, help='Specify dataset name')
@@ -18,6 +22,7 @@ if __name__ == "__main__":
     parser.add_argument('--silent', '-s', action='store_true', help='Silent, i.e. no verbose')
     parser.add_argument('--log', '-log', action='store_true', help='Whether to save the log')
     parser.add_argument('--out_root', type=str, default=None, help='Root folder for the run, default is trained_models/. Set it to keep a study out of the main tree')
+    parser.add_argument('--keep_failed', action='store_true', help='(gasNB) keep the forecasts of the series where the recursion diverges, instead of the all-zero forecast used in the paper')
     parser_args = parser.parse_args()
 
 
@@ -65,6 +70,18 @@ if __name__ == "__main__":
     insample = np.array([x["target"][:-data_info['h']] for x in datasets['test']])
     assert quantile_forecasts.shape == (*actuals.shape, len(qlevels))
     assert mean_forecasts.shape == actuals.shape
+
+    # GAS-NB: on a few series its latent level diverges along the horizon and the sampled
+    # paths grow by orders of magnitude (on M5, a mean forecast of 4e5 for a series that
+    # never sold more than 5). Such a series gets the all-zero forecast, the most penalising
+    # of the treatments compared in rebuttal/gasnb_failures.py. The rule looks only at the
+    # forecast and the history, never at the test data.
+    failed = None
+    if parser_args.model == 'gasNB' and not parser_args.keep_failed:
+        failed = mean_forecasts.max(axis=1) > np.maximum(GASNB_FACTOR * insample.max(axis=1), GASNB_FLOOR)
+        mean_forecasts[failed] = 0.
+        quantile_forecasts[failed] = 0.
+        logger.log(f"GAS-NB: {failed.sum()} of {len(failed)} series diverged, set to the zero forecast")
     np.save(os.path.join(model_folder_path, os.path.join("forecasts", "mean_forecasts.npy")), mean_forecasts)
     for k, q in enumerate(qlevels):
         np.save(os.path.join(model_folder_path, os.path.join("forecasts", "q"+str(q)+".npy")), quantile_forecasts[:,:,k])
@@ -76,6 +93,10 @@ if __name__ == "__main__":
     json.dump({'datetime': dt, 
                 'dataset': parser_args.dataset_name, 
                 'model': parser_args.model,
+                **({'failed_series_zeroed': {
+                    'rule': f"mean forecast > max({GASNB_FACTOR:g} x max of the training history, {GASNB_FLOOR:g})",
+                    'n_failed': int(failed.sum()), 'n_series': int(len(failed)),
+                    'rows': np.flatnonzero(failed).tolist()}} if failed is not None else {}),
                 **run_provenance()}, open(os.path.join(model_folder_path, "experiment.json"), "w"), indent=4)
 
 
