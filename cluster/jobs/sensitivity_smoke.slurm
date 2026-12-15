@@ -13,8 +13,8 @@
 #SBATCH --mail-type=END,FAIL
 
 # Smoke test for the hyperparameter sensitivity study: TiDE on carparts, the width factor
-# only, 3 seeds. Six runs, ~15 minutes. Run this once before the two arrays.
-# (slurm/sensitivity_smoke.slurm ported to the cluster/ layout.)
+# only, 3 seeds. Six runs, ~15 minutes. Run this once before the two arrays,
+# cluster/jobs/sensitivity.slurm and cluster/jobs/sensitivity_m5.slurm.
 #
 # What to check when it finishes:
 #   ls trained_models_sensitivity/
@@ -22,7 +22,7 @@
 #   each holding metrics.json, forecasts/ and an experiment.json whose "tag" field reads
 #   sens-width-narrow or sens-width-wide, and whose "seed" is 0, 1 or 2.
 #
-# See rebuttal/SENSITIVITY.md for the design, rebuttal/sensitivity.py for the grid.
+# See rebuttal/sensitivity.py for the design and the grid.
 
 ITS_ROOT=__ITS_ROOT__
 ITS_RUN_DIR=__RUN_DIR__
