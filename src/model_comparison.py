@@ -12,19 +12,17 @@ Two questions are asked separately, because one instrument cannot answer both.
 
 *Which models are indistinguishable from the most accurate one?*
     The unit of observation is a time series and the instrument is the Model
-    Confidence Set of Hansen, Lunde and Nason (2011), ported from
-    ``benchmarking_intermittent/src/mcs.R``: the bootstrap resamples series, since
-    here they are the independent units.
+    Confidence Set of Hansen, Lunde and Nason (2011): the bootstrap resamples
+    series, since here they are the independent units.
 
 The criterion throughout is the **mean scaled score**.  Rank-based procedures (MCB,
 Friedman-Nemenyi, the Wilcoxon signed-rank test), the median score and the win rate
 are deliberately not used: only the mean scaled score estimates the expected value of
-the score, and hence targets the model that a proper scoring rule deems optimal
-(Corani, Damato, Azzimonti and Zambon 2026).  At the highest quantiles the score
-differences are strongly skewed -- the better model loses on most points by a little
-and wins on a few by a lot -- so a criterion that discards the magnitude of the rare
-event points at the wrong model.  The skewness is a reason to bootstrap the mean, not
-to replace it.
+the score, and hence targets the model that a proper scoring rule deems optimal.  At
+the highest quantiles the score differences are strongly skewed -- the better model
+loses on most points by a little and wins on a few by a lot -- so a criterion that
+discards the magnitude of the rare event points at the wrong model.  The skewness is
+a reason to bootstrap the mean, not to replace it.
 
 Paths are relative to the repository root, so run from ``src/`` as the other
 notebooks do.
@@ -314,9 +312,8 @@ def attach_cached_scores(runs, scaling, metrics=None):
 # --------------------------------------------------------------------------------
 # Model Confidence Set (Hansen, Lunde and Nason 2011)
 # --------------------------------------------------------------------------------
-# Ported from benchmarking_intermittent/src/mcs.R.  Identical algorithm: the range
-# statistic t_i = d_i / se_i on the loss of model i relative to the rest of the
-# current set, with se_i and the null distribution of max_i t_i obtained by
+# The range statistic t_i = d_i / se_i on the loss of model i relative to the rest
+# of the current set, with se_i and the null distribution of max_i t_i obtained by
 # resampling series (rows) with replacement -- case resampling, since series are
 # independent units here, rather than the block bootstrap of the original paper.
 #
