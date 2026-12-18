@@ -3,7 +3,7 @@
 `model_comparison.build_per_series_cache` reads every run's forecasts; for M5 that is
 ~40 MB a run, too much to pull over the VPN after every batch of runs. This builds the
 same `.npz` files where the forecasts live, so only the cache (kilobytes a run) has to be
-fetched. Each file is checked against the run's metrics.json, as `rebuttal.ipynb` does.
+fetched. Each file is checked against the run's metrics.json.
 
     python rebuttal/per_series_cache.py --root /opt/trained_models --out /opt/per_series \\
         --models feedforward dlinear tide deepAR patchTST

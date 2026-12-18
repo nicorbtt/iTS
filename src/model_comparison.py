@@ -1,4 +1,4 @@
-"""Machinery for the statistical comparison of the models (see rebuttal.ipynb).
+"""Machinery for the statistical comparison of the models.
 
 Two questions are asked separately, because one instrument cannot answer both.
 
